@@ -1,0 +1,201 @@
+"""Command-line interface for autoloop."""
+
+import argparse
+import os
+import re
+import shutil
+import signal
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from . import report, storage
+from .run import run
+from .runners import HARNESSES, aliases, auto_judge
+
+
+def positive(value):
+    result = int(value)
+    if result < 1:
+        raise argparse.ArgumentTypeError("must be positive")
+    return result
+
+
+def log_options(p):
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--log", type=Path, help="alternate JSONL history")
+    group.add_argument(
+        "--local-log", action="store_true", help="use .autoloop/runs.jsonl at repo root"
+    )
+
+
+def output_options(p):
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--markdown", action="store_true")
+    group.add_argument("--json", action="store_true")
+
+
+def parser():
+    top = argparse.ArgumentParser(
+        prog="autoloop", description="Compare coding agents in Git worktrees."
+    )
+    commands = top.add_subparsers(required=True, dest="command")
+    p = commands.add_parser("run", help="run a skill or prompt on clean worktrees")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--base", default="HEAD")
+    p.add_argument("--skill", type=Path)
+    p.add_argument("--prompt")
+    p.add_argument(
+        "--models",
+        "--candidates",
+        action="extend",
+        nargs="+",
+        required=True,
+        help="aliases or harness:model[:effort], separated by spaces or commas",
+    )
+    p.add_argument("--harness", choices=["pi", "opencode"], help="force a common candidate harness")
+    p.add_argument("--max-parallel", type=positive, default=4)
+    p.add_argument(
+        "--timeout", type=positive, default=900, help="seconds per process (default 900)"
+    )
+    p.add_argument("--check", action="append", default=[], help="repeatable shell command")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
+        "--judge", action="append", default=[], help="repeatable judge alias or spec"
+    )
+    group.add_argument("--no-judge", action="store_true")
+    output_options(p)
+    log_options(p)
+    for name, help_text in [
+        ("inspect", "show run summary and judgments"),
+        ("diff", "print one or all patches"),
+        ("apply", "apply a patch and record your choice"),
+        ("pick", "record a choice without applying"),
+    ]:
+        p = commands.add_parser(name, help=help_text)
+        p.add_argument("run_id", nargs="?")
+        p.add_argument("--latest", action="store_true", help="most recent run across all repos")
+        if name == "inspect":
+            output_options(p)
+        else:
+            p.add_argument("candidate", nargs="?")
+        if name in ("apply", "pick"):
+            p.add_argument("--note")
+        if name == "apply":
+            p.add_argument("--branch", help="switch to this new branch before applying")
+    p = commands.add_parser("stats", help="aggregate a JSONL history")
+    log_options(p)
+    output_options(p)
+    p = commands.add_parser("clean", help="remove managed worktrees and branches, keeping patches")
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--run")
+    group.add_argument("--older-than", metavar="DAYSd")
+    group.add_argument("--all", action="store_true")
+    commands.add_parser("doctor", help="show CLI availability and aliases")
+    return top
+
+
+def clean(args):
+    cutoff = None
+    if args.older_than is not None:
+        if not re.fullmatch(r"[0-9]{1,6}d", args.older_than):
+            raise ValueError("use --older-than 7d")
+        cutoff = datetime.now(UTC) - timedelta(days=int(args.older_than[:-1]))
+    folders = [storage.locate(args.run)] if args.run is not None else storage.folders()
+    failed = False
+    for folder in folders:
+        try:
+            with storage.locked(folder, blocking=False):
+                data = storage.read(folder)
+                if data.get("cleaned") or (
+                    cutoff and datetime.fromisoformat(data["timestamp"]) >= cutoff
+                ):
+                    continue
+                storage.cleanup(folder, data)
+                print("Cleaned", folder.name)
+        except (ValueError, OSError) as exc:
+            print(f"Skipped {folder.name}: {exc}", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+def existing(args):
+    name = getattr(args, "candidate", None)
+    if args.latest and args.run_id:
+        if name or args.command == "inspect":
+            raise ValueError("use a run ID or --latest")
+        name = args.run_id
+    folder = storage.locate(args.run_id, args.latest)
+    with storage.locked(folder):
+        data = storage.read(folder)
+        if args.command == "inspect":
+            report.summary(data, args)
+            return
+        if data["status"] != "complete":
+            raise ValueError("run is incomplete")
+        if args.command == "diff":
+            items = [storage.candidate(data, name)] if name else data["candidates"]
+            for c in items:
+                if len(items) > 1:
+                    print(f"### {c['id']}", flush=True)
+                with (folder / c["id"] / "patch.diff").open("rb") as stream:
+                    shutil.copyfileobj(stream, sys.stdout.buffer)
+            return
+        if not name:
+            raise ValueError("candidate required")
+        if args.command == "apply":
+            storage.apply_patch(folder, data, name, args.branch)
+        elif name != "none":
+            storage.candidate(data, name)
+        data.update(human_pick=name, note=args.note or "")
+        storage.save(folder, data, log=True)
+        print(f"Recorded {name} for {folder.name}")
+
+
+def doctor():
+    for binary in ("git", *HARNESSES):
+        print(f"{binary:10} {shutil.which(binary) or 'missing'}")
+    names = aliases(storage.HOME)
+    for key, spec in names.items():
+        print(f"{key:10} {spec}")
+    print("Auto judge", auto_judge(names) or "unavailable")
+    return int(not shutil.which("git") or not any(map(shutil.which, HARNESSES)))
+
+
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    args = parser().parse_args()
+    # A calling hook must not redirect worktree operations into the parent's index.
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"):
+        os.environ.pop(key, None)
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        if args.command == "run":
+            data = run(args)
+            report.summary(data, args)
+            return int(
+                any(c["exit_code"] for c in data["candidates"])
+                or any("error" in j for j in data["judgments"])
+            )
+        if args.command == "doctor":
+            return doctor()
+        if args.command == "clean":
+            return clean(args)
+        if args.command == "stats":
+            report.stats(report.aggregate(storage.history(storage.log_path(args))), args)
+            return 0
+        existing(args)
+        return 0
+    except (ValueError, OSError) as exc:
+        print(f"autoloop: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("autoloop: interrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
