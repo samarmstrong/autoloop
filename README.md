@@ -35,7 +35,7 @@ autoloop stats
 
 `--latest` is global across repositories. Use the printed run ID instead when working on multiple projects. Named candidates use their alias. Explicit specs receive IDs such as `c1`. The summary prints exact commands.
 
-- `run` starts from the committed `--base` (default `HEAD`) of `--repo` (default current repo). Dirty changes stay behind. Pass `--skill task.md`, `--prompt`, or both. Repeat `--check` to run more shell commands. The patch includes new non-ignored files and binary changes, captured before the checks.
+- `run` starts from the committed `--base` (default `HEAD`) of `--repo` (default current repo). Dirty changes stay behind. Pass `--skill task.md`, `--prompt`, or both. Repeat `--setup` to prepare each worktree before agents start (with `AUTOLOOP_REPO` pointing to the source checkout, e.g. cloning ignored `node_modules`). Repeat `--check` to run more shell commands. The patch includes new non-ignored files and binary changes, captured before the checks.
 - `apply RUN ID` requires a clean checkout, checks for conflicts in a temporary Git index, then uses `git apply --3way`. Omit `--branch` to stage on the current branch. Review and commit as usual.
 - `pick RUN ID --note "merged manually"` records a manual selection. Use `pick RUN none` to decline all patches. Both `apply` and `pick` update `human_pick`. This is your declared decision. There is no polling of Git or hosting services.
 - `clean --run RUN`, `clean --older-than 7d` or `clean --all` removes managed worktrees and branches. Completed runs with later non-ignored edits or moved branches are skipped. Keep personal files out of temporary trees, including ignored files. Saved patches, output and history survive cleanup.
@@ -66,6 +66,15 @@ The defaults are four parallel candidates and 900 seconds per agent, check or ju
 ```json
 {"aliases": {"opus": "claude:opus:high", "fast": "pi:anthropic/claude-sonnet-5:medium"}}
 ```
+
+If [`pareto-router`](https://github.com/samarmstrong/pareto-router) is installed, select the top non-parked `(model, effort)` per model family dynamically instead of pinning static specs:
+
+```sh
+autoloop run --pareto-families claude,openai,gemini --pareto-preset hard \
+  --skill improve.md --check "make test" --dry-run
+```
+
+`--pareto-weights P,C,T`, `--pareto-pool NAME`, and `--pareto-min-perf N` forward directly to `pareto-router`, respecting shared cooldowns in `~/.pareto-router/limits.json`. Omit `--dry-run` to execute.
 
 ## Blind review
 

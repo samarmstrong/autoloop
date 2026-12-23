@@ -9,7 +9,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import report, storage
+from . import pareto, report, storage
 from .run import run
 from .runners import HARNESSES, aliases, auto_judge
 
@@ -50,15 +50,50 @@ def parser():
         "--candidates",
         action="extend",
         nargs="+",
-        required=True,
+        default=[],
         help="aliases or harness:model[:effort], separated by spaces or commas",
+    )
+    p.add_argument(
+        "--pareto-families",
+        action="extend",
+        nargs="+",
+        default=[],
+        help="select top pareto-router candidate per family (e.g. claude,openai,gemini)",
+    )
+    p.add_argument(
+        "--pareto-preset",
+        help="pareto-router preset (balanced, hard, fast, stretch)",
+    )
+    p.add_argument(
+        "--pareto-weights",
+        help="pareto-router P,C,T weights (e.g. 80,12,8)",
+    )
+    p.add_argument(
+        "--pareto-pool",
+        help="override pareto-router pool (subs, payg, opencode-go, all)",
+    )
+    p.add_argument(
+        "--pareto-min-perf",
+        type=float,
+        help="minimum agentic coding score for pareto-router",
     )
     p.add_argument("--harness", choices=["pi", "opencode"], help="force a common candidate harness")
     p.add_argument("--max-parallel", type=positive, default=4)
     p.add_argument(
         "--timeout", type=positive, default=900, help="seconds per process (default 900)"
     )
+    p.add_argument(
+        "--setup",
+        action="append",
+        default=[],
+        help="repeatable shell command run inside each worktree before agents start (AUTOLOOP_REPO set)",
+    )
     p.add_argument("--check", action="append", default=[], help="repeatable shell command")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="resolve candidates and judge without running agents or creating worktrees",
+    )
     group = p.add_mutually_exclusive_group()
     group.add_argument(
         "--judge", action="append", default=[], help="repeatable judge alias or spec"
@@ -155,6 +190,7 @@ def existing(args):
 def doctor():
     for binary in ("git", *HARNESSES):
         print(f"{binary:10} {shutil.which(binary) or 'missing'}")
+    print(f"{'pareto':10} {pareto.status()}")
     names = aliases(storage.HOME)
     for key, spec in names.items():
         print(f"{key:10} {spec}")
@@ -175,6 +211,9 @@ def main():
     try:
         if args.command == "run":
             data = run(args)
+            if args.dry_run:
+                report.dry_run(data, args)
+                return 0
             report.summary(data, args)
             return int(
                 any(c["exit_code"] for c in data["candidates"])

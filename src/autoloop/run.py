@@ -1,13 +1,14 @@
 """Orchestrate a run from a single pinned base commit."""
 
 import hashlib
+import os
 import sys
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
-from . import judge, storage
+from . import judge, pareto, storage
 from .runners import aliases, auto_judge, execute, parse_output, resolve
 
 
@@ -49,29 +50,47 @@ def attempt(folder, c, model, objective, base, args, stop):
 
 
 def prepare(args, names):
-    specs = [s for item in args.models for s in item.split(",")]
-    models = [resolve(s, names, args.harness) for s in specs]
+    entries = []
+    pareto_meta = None
+    if getattr(args, "pareto_families", None):
+        picks, pareto_meta = pareto.select_families(
+            args.pareto_families,
+            preset=args.pareto_preset,
+            weights=args.pareto_weights,
+            pool=args.pareto_pool,
+            min_perf=args.pareto_min_perf,
+        )
+        for pick in picks:
+            entries.append((pick["id"], pick["spec"], pick["meta"]))
+    for item in args.models or []:
+        for spec in item.split(","):
+            if spec.strip():
+                entries.append((None, spec.strip(), None))
+    if not entries:
+        raise ValueError("provide --models or --pareto-families")
+    models = [resolve(spec, names, args.harness) for _, spec, _ in entries]
     candidates = []
     used = set()
-    for i, (spec, model) in enumerate(zip(specs, models, strict=True), 1):
-        stem = spec if spec in names else f"c{i}"
-        name = stem
+    for i, ((stem, spec, meta), model) in enumerate(zip(entries, models, strict=True), 1):
+        base_id = stem or (spec if spec in names else f"c{i}")
+        name = base_id
         while name.lower() in used or name.lower() == "judges":
             name += "-2"
         used.add(name.lower())
-        candidates.append(
-            dict(
-                id=name,
-                spec=str(model),
-                harness=model.harness,
-                model=model.model,
-                effort=model.effort,
-                checks=[],
-                layer1=None,
-                layer2=None,
-            )
+        entry = dict(
+            id=name,
+            spec=str(model),
+            harness=model.harness,
+            model=model.model,
+            effort=model.effort,
+            checks=[],
+            layer1=None,
+            layer2=None,
         )
-    return models, candidates
+        if meta is not None:
+            entry["pareto"] = meta
+        candidates.append(entry)
+    return models, candidates, pareto_meta
 
 
 def run(args):
@@ -90,7 +109,7 @@ def run(args):
     if not objective.strip():
         raise ValueError("provide --skill or --prompt")
     names = aliases(storage.HOME)
-    models, candidates = prepare(args, names)
+    models, candidates, pareto_meta = prepare(args, names)
     judges = [resolve(s, names) for s in args.judge]
     if not args.no_judge and not judges:
         default = auto_judge(names)
@@ -98,6 +117,31 @@ def run(args):
             judges.append(default)
         else:
             print("warning: no judge available", file=sys.stderr)
+    if getattr(args, "dry_run", False):
+        plan = dict(
+            dry_run=True,
+            repo_name=repo.name,
+            repo=str(repo),
+            base_commit=base,
+            harness_mode="controlled" if args.harness else "native",
+            skill_name=skill.name if skill else None,
+            setup=list(args.setup),
+            checks=list(args.check),
+            candidates=[
+                {
+                    "id": c["id"],
+                    "spec": c["spec"],
+                    "command": m.command(),
+                    **({"pareto": c["pareto"]} if "pareto" in c else {}),
+                }
+                for c, m in zip(candidates, models, strict=True)
+            ],
+            judge_models=list(map(str, judges)),
+            log=str(log),
+        )
+        if pareto_meta is not None:
+            plan["pareto"] = pareto_meta
+        return plan
     now = datetime.now(UTC)
     rid = now.strftime("%Y%m%dT%H%M%S%fZ-") + uuid.uuid4().hex[:8]
     folder = storage.RUNS / rid
@@ -121,22 +165,35 @@ def run(args):
         human_pick=None,
         status="incomplete",
     )
+    if pareto_meta is not None:
+        data["pareto"] = pareto_meta
     stop = threading.Event()
     with storage.locked(folder):
         storage.save(folder, data)
         try:
+            setup_env = dict(os.environ, AUTOLOOP_REPO=str(repo))
             for c in candidates:
                 dest = folder / c["id"]
                 dest.mkdir()
+                tree = dest / "worktree"
                 storage.git(
                     repo,
                     "worktree",
                     "add",
                     "-b",
                     storage.branch(folder, c["id"]),
-                    str(dest / "worktree"),
+                    str(tree),
                     base,
                 )
+                for index, command in enumerate(args.setup):
+                    prefix = dest / f"setup-{index + 1}"
+                    code, _ = execute(
+                        ["/bin/sh", "-c", command], tree, prefix, args.timeout, stop, env=setup_env
+                    )
+                    if code:
+                        raise ValueError(
+                            f"setup failed for {c['id']} (exit {code}): {tail(prefix) or command}"
+                        )
             with ThreadPoolExecutor(max_workers=args.max_parallel) as pool:
                 tasks = [
                     pool.submit(attempt, folder, c, m, objective, base, args, stop)

@@ -57,7 +57,7 @@ class Model:
             return cmd + ["-"]
         if h == "claude":
             cmd = [h, "-p", "--model", m, "--no-session-persistence", "--output-format", "json"]
-            cmd += ["--tools", ""] if judge else ["--permission-mode", "acceptEdits"]
+            cmd += ["--tools", ""] if judge else ["--dangerously-skip-permissions"]
             return cmd + (["--effort", e] if e else [])
         if h == "pi":
             cmd = [h, "-p", "--no-session", "--mode", "json", "--model", m]
@@ -89,7 +89,7 @@ def auto_judge(names):
     return None
 
 
-def execute(cmd, cwd, prefix, timeout, stop: Event, prompt=""):
+def execute(cmd, cwd, prefix, timeout, stop: Event, prompt="", env=None):
     """Keep output off pipes. Terminate the whole process group on timeout/cancel."""
     start = time.monotonic()
     with (
@@ -98,7 +98,13 @@ def execute(cmd, cwd, prefix, timeout, stop: Event, prompt=""):
     ):
         try:
             proc = subprocess.Popen(
-                cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True
+                cmd,
+                cwd=cwd,
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=err,
+                env=env,
+                start_new_session=True,
             )
         except OSError as exc:
             err.write(str(exc).encode())

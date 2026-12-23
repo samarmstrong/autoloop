@@ -159,3 +159,42 @@ def summary(data, args):
     for c in data["candidates"]:
         if c["files_changed"]:
             print(f"\n    autoloop diff {rid} {c['id']}\n    autoloop apply {rid} {c['id']}")
+
+
+def dry_run(data, args):
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return
+    print(
+        f"## dry-run · {data['repo_name']} @ {data['base_commit'][:10]} · {data['harness_mode']}\n"
+    )
+    pinfo = data.get("pareto")
+    if pinfo:
+        w = pinfo.get("weights") or {}
+        wstr = f"{w.get('performance')}/{w.get('cost')}/{w.get('time')}" if w else "default"
+        preset = pinfo.get("preset") or "default"
+        print(
+            f"Pareto: preset={preset} weights={wstr} "
+            f"benchlm={(pinfo.get('benchlm_generated_at') or '')[:10]} "
+            f"parked={pinfo.get('parked_count', 0)}\n"
+        )
+    rows = []
+    for c in data["candidates"]:
+        p = c.get("pareto") or {}
+        rows.append(
+            [
+                c["id"],
+                c["spec"],
+                p.get("pool"),
+                p.get("composite_score"),
+                p.get("agentic_coding_score"),
+                p.get("cost_label"),
+            ]
+        )
+    table(["ID", "Model", "Pool", "Score", "AgtCod", "Cost"], rows, args.markdown)
+    print("Judges:", ", ".join(data["judge_models"]) or "none")
+    if data.get("setup"):
+        print("Setup:", " && ".join(data["setup"]))
+    if data["checks"]:
+        print("Checks:", " && ".join(data["checks"]))
+    print("Log:", data["log"])

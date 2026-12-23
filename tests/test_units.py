@@ -3,7 +3,7 @@ from threading import Event
 
 import pytest
 
-from autoloop import judge, runners
+from autoloop import judge, pareto, runners
 from autoloop.report import aggregate
 
 
@@ -112,6 +112,7 @@ def test_validate_then_unmap():
         candidates={k: rating() for k in mapping},
     )
     assert judge.parse(json.dumps(result), mapping)["winner"] == "b"
+    assert judge.parse("```json\n" + json.dumps(result) + "\n```", mapping)["winner"] == "b"
     for change in ({"ranking": ["Candidate A"]}, {"winner": "Candidate B"}, {"winner": "a"}):
         with pytest.raises(ValueError):
             judge.parse(json.dumps(result | change), mapping)
@@ -149,3 +150,91 @@ def test_mixed_decisions():
     assert score["median_seconds"] == 3 and score["median_lines"] == 2
     assert score["judge_win_pct"] == score["human_merge_pct"] == 50
     assert score["check_pass_pct"] is None
+
+
+def test_pareto_family_selection(monkeypatch):
+    sample = {
+        "weights": {"performance": 80, "cost": 12, "time": 8},
+        "benchlmGeneratedAt": "2026-12-23T00:00:00Z",
+        "parkedCount": 1,
+        "pools": {
+            "opencode-go": [
+                {
+                    "pool": "opencode-go",
+                    "provider": "opencode-go",
+                    "modelId": "gemini-4-argon",
+                    "effort": "high",
+                    "compositeScore": 82.0,
+                    "agenticCodingScore": 79.9,
+                    "costLabel": "2.8%/t",
+                    "paretoOptimal": True,
+                },
+                {
+                    "pool": "opencode-go",
+                    "provider": "opencode-go",
+                    "modelId": "claude-haiku-5-5",
+                    "effort": "max",
+                    "compositeScore": 74.5,
+                    "agenticCodingScore": 73.5,
+                    "costLabel": "0.2%/t",
+                    "paretoOptimal": False,
+                },
+                {
+                    "pool": "opencode-go",
+                    "provider": "opencode-go",
+                    "modelId": "deepseek-v4.1-flash",
+                    "effort": "max",
+                    "compositeScore": 80.5,
+                    "agenticCodingScore": 72.4,
+                    "costLabel": "0.01%/t",
+                    "paretoOptimal": True,
+                },
+            ],
+            "subs": [
+                {
+                    "pool": "subs",
+                    "provider": "claude-code",
+                    "modelId": "claude-opus-5-6",
+                    "effort": "high",
+                    "compositeScore": 83.9,
+                    "agenticCodingScore": 91.8,
+                    "costLabel": "0.27x quota",
+                    "paretoOptimal": True,
+                },
+                {
+                    "pool": "subs",
+                    "provider": "codex",
+                    "modelId": "gpt-6-3-astra",
+                    "effort": "max",
+                    "compositeScore": 79.4,
+                    "agenticCodingScore": 91.3,
+                    "costLabel": "0.96x quota",
+                    "paretoOptimal": False,
+                },
+            ],
+            "payg": [
+                {
+                    "pool": "payg",
+                    "provider": "google-vertex",
+                    "modelId": "gemini-4-neon",
+                    "effort": "xhigh",
+                    "compositeScore": 76.6,
+                    "agenticCodingScore": 88.9,
+                    "costLabel": "$0.324/t",
+                    "paretoOptimal": True,
+                }
+            ],
+        },
+    }
+    monkeypatch.setattr(pareto, "query", lambda **_: sample)
+    picks, meta = pareto.select_families(["anthropic,chatgpt", "google", "deepseek"], preset="hard")
+    assert [p["id"] for p in picks] == ["claude", "openai", "gemini", "deepseek"]
+    assert [p["spec"] for p in picks] == [
+        "claude:claude-opus-5-6:high",
+        "codex:gpt-6.3-astra:max",
+        "pi:google-vertex/gemini-4-neon:xhigh",
+        "opencode:opencode-go/deepseek-v4.1-flash:max",
+    ]
+    assert meta["parked_count"] == 1
+    with pytest.raises(ValueError, match="no pareto-router candidate"):
+        pareto.select_families(["nonexistent"])

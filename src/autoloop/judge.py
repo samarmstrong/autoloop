@@ -101,7 +101,10 @@ def ballot(folder, objective, candidates):
 
 
 def parse(text, mapping):
-    result = json.loads(text)
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", cleaned).strip()
+    result = json.loads(cleaned)
     ratings = result["candidates"]
     rank = result["ranking"]
     pick = result["winner"]

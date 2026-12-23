@@ -274,3 +274,70 @@ def test_cleanup_preserves_later_edits(project):
 def test_log_cannot_overwrite_tracked_file(project):
     cli("run", "--prompt", "Improve", "--models", "astra", "--log", "tracked", code=1)
     assert (project / "tracked").read_text() == "base\n"
+
+
+def test_pareto_families_dry_run_and_execute(project, tmp_path):
+    stub = tmp_path / "pareto-router"
+    stub.write_text(
+        "#!"
+        + sys.executable
+        + "\nimport json\n"
+        + "print(json.dumps({\n"
+        + '  "weights": {"performance": 80, "cost": 12, "time": 8},\n'
+        + '  "benchlmGeneratedAt": "2026-12-23T00:00:00Z",\n'
+        + '  "parkedCount": 0,\n'
+        + '  "pools": {\n'
+        + '    "subs": [\n'
+        + '      {"pool":"subs","provider":"claude-code","modelId":"claude-opus-5-6","effort":"high",'
+        + '"compositeScore":83.9,"agenticCodingScore":91.8,"costLabel":"0.27x quota","paretoOptimal":True},\n'
+        + '      {"pool":"subs","provider":"codex","modelId":"gpt-6.3-astra","effort":"max",'
+        + '"compositeScore":79.4,"agenticCodingScore":91.3,"costLabel":"0.96x quota","paretoOptimal":False}\n'
+        + "    ],\n"
+        + '    "payg": [\n'
+        + '      {"pool":"payg","provider":"google-vertex","modelId":"gemini-4-neon","effort":"xhigh",'
+        + '"compositeScore":76.6,"agenticCodingScore":88.9,"costLabel":"$0.324/t","paretoOptimal":True}\n'
+        + "    ]\n"
+        + "  }\n"
+        + "}))\n"
+    )
+    stub.chmod(0o755)
+    plan = read(
+        "run",
+        "--pareto-families",
+        "claude,openai,gemini",
+        "--pareto-preset",
+        "hard",
+        "--prompt",
+        "Improve",
+        "--check",
+        "true",
+        "--dry-run",
+    )
+    assert plan["dry_run"] is True
+    assert [c["id"] for c in plan["candidates"]] == ["claude", "openai", "gemini"]
+    assert [c["spec"] for c in plan["candidates"]] == [
+        "claude:claude-opus-5-6:high",
+        "codex:gpt-6.3-astra:max",
+        "pi:google-vertex/gemini-4-neon:xhigh",
+    ]
+    assert not (tmp_path / ".autoloop" / "runs").exists()
+    data = read(
+        "run",
+        "--pareto-families",
+        "claude,openai,gemini",
+        "--pareto-preset",
+        "hard",
+        "--prompt",
+        "Improve",
+        "--setup",
+        'test -f "$AUTOLOOP_REPO/tracked" && echo ready > ../setup.ok',
+        "--check",
+        "grep alpha tracked",
+        "--no-judge",
+    )
+    assert [c["id"] for c in data["candidates"]] == ["claude", "openai", "gemini"]
+    assert data["pareto"]["preset"] == "hard"
+    assert data["candidates"][0]["pareto"]["agentic_coding_score"] == 91.8
+    assert (
+        tmp_path / ".autoloop" / "runs" / data["run_id"] / "claude" / "setup.ok"
+    ).read_text() == "ready\n"
