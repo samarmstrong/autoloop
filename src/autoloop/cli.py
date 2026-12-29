@@ -21,6 +21,13 @@ def positive(value):
     return result
 
 
+def non_negative(value):
+    result = int(value)
+    if result < 0:
+        raise argparse.ArgumentTypeError("must be non-negative")
+    return result
+
+
 def log_options(p):
     group = p.add_mutually_exclusive_group()
     group.add_argument("--log", type=Path, help="alternate JSONL history")
@@ -80,7 +87,10 @@ def parser():
     p.add_argument("--harness", choices=["pi", "opencode"], help="force a common candidate harness")
     p.add_argument("--max-parallel", type=positive, default=4)
     p.add_argument(
-        "--timeout", type=positive, default=900, help="seconds per process (default 900)"
+        "--timeout",
+        type=non_negative,
+        default=None,
+        help="optional seconds per process (default: no limit; 0 disables)",
     )
     p.add_argument(
         "--setup",
@@ -115,7 +125,12 @@ def parser():
     )
     p.add_argument("--skill", type=Path, help="objective file fallback for older runs")
     p.add_argument("--prompt", help="objective prompt fallback for older runs")
-    p.add_argument("--timeout", type=positive, default=900, help="seconds per judge (default 900)")
+    p.add_argument(
+        "--timeout",
+        type=non_negative,
+        default=None,
+        help="optional seconds per judge (default: no limit; 0 disables)",
+    )
     output_options(p)
     for name, help_text in [
         ("inspect", "show run summary and judgments"),

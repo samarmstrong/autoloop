@@ -128,6 +128,14 @@ def test_missing_binary(tmp_path):
     assert code == 127 and (tmp_path / "missing.stderr").stat().st_size
 
 
+@pytest.mark.parametrize("timeout", [None, 0])
+def test_no_timeout_runs_to_completion(tmp_path, timeout):
+    code, _ = runners.execute(
+        ["/bin/sh", "-c", "echo ok"], tmp_path, tmp_path / f"notimeout-{timeout}", timeout, Event()
+    )
+    assert code == 0 and (tmp_path / f"notimeout-{timeout}.stdout").read_text() == "ok\n"
+
+
 def test_mixed_decisions():
     runs = []
     for i, (category, pick, human) in enumerate(

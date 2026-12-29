@@ -61,7 +61,7 @@ autoloop run --skill improve.md --models opus sonnet --harness pi \
   --max-parallel 2 --timeout 900 --check "make test" --no-judge
 ```
 
-The defaults are four parallel candidates and 900 seconds per agent, check or judge. Bare Claude and Codex model names gain a provider prefix in controlled mode. Provider-qualified names pass through. Model availability, provider names, pricing and supported effort levels vary. Override any alias or add one in `~/.autoloop/config.json`.
+The defaults are four parallel candidates and no per-process timeout (pass `--timeout N` to cap each agent, check or judge). Bare Claude and Codex model names gain a provider prefix in controlled mode. Provider-qualified names pass through. Model availability, provider names, pricing and supported effort levels vary. Override any alias or add one in `~/.autoloop/config.json`.
 
 ```json
 {"aliases": {"opus": "claude:opus:high", "fast": "pi:anthropic/claude-sonnet-5:medium"}}

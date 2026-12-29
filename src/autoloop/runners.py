@@ -111,9 +111,16 @@ def execute(cmd, cwd, prefix, timeout, stop: Event, prompt="", env=None):
             return 127, 0.0
         try:
             data = prompt.encode()
-            while not stop.is_set() and (remaining := timeout - (time.monotonic() - start)) > 0:
+            while not stop.is_set():
+                if timeout:
+                    remaining = timeout - (time.monotonic() - start)
+                    if remaining <= 0:
+                        break
+                    step = min(0.3, remaining)
+                else:
+                    step = 0.3
                 try:
-                    proc.communicate(data, timeout=min(0.3, remaining))
+                    proc.communicate(data, timeout=step)
                     return proc.returncode, round(time.monotonic() - start, 3)
                 except subprocess.TimeoutExpired:
                     data = None
