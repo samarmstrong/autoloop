@@ -341,3 +341,35 @@ def test_pareto_families_dry_run_and_execute(project, tmp_path):
     assert (
         tmp_path / ".autoloop" / "runs" / data["run_id"] / "claude" / "setup.ok"
     ).read_text() == "ready\n"
+
+
+def test_rejudge_and_judge_criteria(project, tmp_path):
+    data = read(
+        "run",
+        "--models",
+        "astra,opus",
+        "--prompt",
+        "Improve",
+        "--check",
+        "grep alpha tracked",
+        "--no-judge",
+    )
+    rid = data["run_id"]
+    folder = tmp_path / ".autoloop" / "runs" / rid
+    assert (folder / "objective.txt").read_text() == "Improve"
+    assert data["judge_pick"] is None
+    rejudged = read(
+        "rejudge",
+        rid,
+        "--judge",
+        "claude:reviewer",
+        "--judge-criteria",
+        "Weight visual craft alongside reliability.",
+    )
+    assert rejudged["judge_pick"] == "astra"
+    assert rejudged["judge_criteria"] == "Weight visual craft alongside reliability."
+    assert (folder / "judges" / "1").is_dir()
+    rejudged2 = read("rejudge", "--latest", "--judge", "pi:reviewer")
+    assert rejudged2["judge_pick"] == "astra"
+    assert (folder / "judges-2" / "1").is_dir()
+    assert read("inspect", rid)["judge_models"] == ["pi:reviewer"]

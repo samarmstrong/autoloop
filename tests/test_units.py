@@ -238,3 +238,40 @@ def test_pareto_family_selection(monkeypatch):
     assert meta["parked_count"] == 1
     with pytest.raises(ValueError, match="no pareto-router candidate"):
         pareto.select_families(["nonexistent"])
+
+
+def test_excerpt_fair_allocation_across_source_files(tmp_path):
+    patch = tmp_path / "patch.diff"
+    patch.write_text(
+        "diff --git a/src/a_big.ts b/src/a_big.ts\n"
+        + "+export const big = 1;\n"
+        + "+// filler line\n" * 400
+        + "diff --git a/src/b_small.ts b/src/b_small.ts\n"
+        + "+export const small = 2;\n"
+        + "diff --git a/src/c_page.ts b/src/c_page.ts\n"
+        + "+export function renderStatusPage() { return '<html/>'; }\n"
+        + "+// css filler\n" * 400
+        + "diff --git a/test/page.test.ts b/test/page.test.ts\n"
+        + "+expect(1).toBe(1);\n"
+    )
+    out = judge.excerpt(patch, 2500)
+    assert "a_big.ts" in out
+    assert "export const small = 2;" in out
+    assert "renderStatusPage" in out
+    assert "[file truncated]" in out
+    assert "[diff truncated]" in out
+
+
+def test_ballot_includes_redacted_criteria(tmp_path):
+    (tmp_path / "first").mkdir()
+    (tmp_path / "first" / "patch.diff").write_text("diff --git a/x.py b/x.py\n+1\n")
+    candidates = [
+        dict(
+            id="first", model="secret-x", spec="pi:secret-x", diff_stat="1", checks=[], exit_code=0
+        )
+    ]
+    prompt, _ = judge.ballot(
+        tmp_path, "Build status page", candidates, criteria="Prefer secret-x visual polish"
+    )
+    payload = json.loads(prompt.split("\n")[-1])
+    assert payload["judge_criteria"] == "Prefer [redacted] visual polish"

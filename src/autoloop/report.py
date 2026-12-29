@@ -193,6 +193,8 @@ def dry_run(data, args):
         )
     table(["ID", "Model", "Pool", "Score", "AgtCod", "Cost"], rows, args.markdown)
     print("Judges:", ", ".join(data["judge_models"]) or "none")
+    if data.get("judge_criteria"):
+        print("Judge criteria:", data["judge_criteria"])
     if data.get("setup"):
         print("Setup:", " && ".join(data["setup"]))
     if data["checks"]:

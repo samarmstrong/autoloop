@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import pareto, report, storage
-from .run import run
+from .run import rejudge, run
 from .runners import HARNESSES, aliases, auto_judge
 
 
@@ -99,8 +99,24 @@ def parser():
         "--judge", action="append", default=[], help="repeatable judge alias or spec"
     )
     group.add_argument("--no-judge", action="store_true")
+    p.add_argument(
+        "--judge-criteria",
+        help="optional extra weighting/rubric guidance passed only to judges",
+    )
     output_options(p)
     log_options(p)
+    p = commands.add_parser("rejudge", help="re-run blind judges on saved patches from a run")
+    p.add_argument("run_id", nargs="?")
+    p.add_argument("--latest", action="store_true", help="most recent run across all repos")
+    p.add_argument("--judge", action="append", default=[], help="repeatable judge alias or spec")
+    p.add_argument(
+        "--judge-criteria",
+        help="optional extra weighting/rubric guidance passed only to judges",
+    )
+    p.add_argument("--skill", type=Path, help="objective file fallback for older runs")
+    p.add_argument("--prompt", help="objective prompt fallback for older runs")
+    p.add_argument("--timeout", type=positive, default=900, help="seconds per judge (default 900)")
+    output_options(p)
     for name, help_text in [
         ("inspect", "show run summary and judgments"),
         ("diff", "print one or all patches"),
@@ -219,6 +235,10 @@ def main():
                 any(c["exit_code"] for c in data["candidates"])
                 or any("error" in j for j in data["judgments"])
             )
+        if args.command == "rejudge":
+            data = rejudge(args)
+            report.summary(data, args)
+            return int(any("error" in j for j in data["judgments"]))
         if args.command == "doctor":
             return doctor()
         if args.command == "clean":

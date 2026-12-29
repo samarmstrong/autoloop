@@ -137,6 +137,7 @@ def run(args):
                 for c, m in zip(candidates, models, strict=True)
             ],
             judge_models=list(map(str, judges)),
+            judge_criteria=getattr(args, "judge_criteria", None),
             log=str(log),
         )
         if pareto_meta is not None:
@@ -169,6 +170,7 @@ def run(args):
         data["pareto"] = pareto_meta
     stop = threading.Event()
     with storage.locked(folder):
+        (folder / "objective.txt").write_text(objective)
         storage.save(folder, data)
         try:
             setup_env = dict(os.environ, AUTOLOOP_REPO=str(repo))
@@ -207,8 +209,59 @@ def run(args):
                     for task in tasks:
                         task.cancel()
                     raise
-            judge.evaluate(folder, data, objective, judges, args.timeout, stop)
+            judge.evaluate(
+                folder,
+                data,
+                objective,
+                judges,
+                args.timeout,
+                stop,
+                criteria=getattr(args, "judge_criteria", None),
+            )
             data["status"] = "complete"
         finally:
             storage.save(folder, data, log=data["status"] == "complete")
+    return data
+
+
+def rejudge(args):
+    folder = storage.locate(args.run_id, args.latest)
+    with storage.locked(folder):
+        data = storage.read(folder)
+        if data["status"] != "complete":
+            raise ValueError("run is incomplete")
+        skill = args.skill.expanduser() if args.skill else None
+        raw = skill.read_bytes() if skill else b""
+        supplied = "\n\n".join(filter(None, [raw.decode(), args.prompt]))
+        saved_path = folder / "objective.txt"
+        if supplied.strip():
+            objective = supplied
+            if (
+                data.get("objective_sha256")
+                and hashlib.sha256(objective.encode()).hexdigest() != data["objective_sha256"]
+            ):
+                print(
+                    "warning: supplied objective differs from original objective_sha256",
+                    file=sys.stderr,
+                )
+        elif saved_path.is_file():
+            objective = saved_path.read_text()
+        else:
+            raise ValueError(
+                "original objective was not saved for this run; pass --skill or --prompt"
+            )
+        names = aliases(storage.HOME)
+        specs = args.judge or data.get("judge_models") or []
+        judges = [resolve(s, names) for s in specs]
+        if not judges:
+            default = auto_judge(names)
+            if not default:
+                raise ValueError("no judge available; pass --judge")
+            judges.append(default)
+        criteria = (
+            args.judge_criteria if args.judge_criteria is not None else data.get("judge_criteria")
+        )
+        stop = threading.Event()
+        judge.evaluate(folder, data, objective, judges, args.timeout, stop, criteria=criteria)
+        storage.save(folder, data, log=True)
     return data

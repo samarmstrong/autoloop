@@ -78,7 +78,9 @@ autoloop run --pareto-families claude,openai,gemini --pareto-preset hard \
 
 ## Blind review
 
-By default the first available configured CLI in Codex, Claude, Pi, OpenCode order judges the run. Use `--no-judge` to skip or repeat `--judge` to choose multiple reviewers. Each receives a shuffled ballot with anonymous labels, the objective, checks, stats and a source-first diff excerpt. Known candidate and harness identifiers are redacted. Code style and patch content may still provide clues.
+By default the first available configured CLI in Codex, Claude, Pi, OpenCode order judges the run. Use `--no-judge` to skip, repeat `--judge` to choose multiple reviewers, or pass `--judge-criteria "..."` to supply human weighting guidance to judges without changing the candidate prompt. Each judge receives a shuffled ballot with anonymous labels, the objective, checks, stats and a fair per-file diff excerpt (source ahead of tests and docs/binary, up to 60 KB per candidate / 180 KB total). Known candidate and harness identifiers are redacted. Code style and patch content may still provide clues.
+
+Use `autoloop rejudge RUN [--judge ...] [--judge-criteria "..."]` to re-evaluate saved patches from a finished run without re-running the candidates. Prior judge logs are preserved under `judges/`, `judges-2/`, etc.
 
 1. **Priority** classifies the chosen work, secondary categories, intent and scope discipline.
 2. **Execution** scores intent achieved and code quality from 1–5, assesses risk, flags churn and proxy gaming, then ranks candidates. A judge can choose `none`.
