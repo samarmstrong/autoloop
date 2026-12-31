@@ -48,11 +48,21 @@ def load_config(home: Path):
     preset = config.get("pareto_preset")
     if preset is not None and (not isinstance(preset, str) or not preset.strip()):
         raise ValueError("config.json pareto_preset must be a non-empty string")
+    raw_pareto_judges = config.get("pareto_judges", [])
+    if not isinstance(raw_pareto_judges, list) or not all(
+        isinstance(x, str) and x.strip() for x in raw_pareto_judges
+    ):
+        raise ValueError("config.json pareto_judges must be a list of family names")
+    judge_preset = config.get("pareto_judge_preset")
+    if judge_preset is not None and (not isinstance(judge_preset, str) or not judge_preset.strip()):
+        raise ValueError("config.json pareto_judge_preset must be a non-empty string")
     return {
         "aliases": names,
         "judges": judges,
         "pareto_families": raw_families,
         "pareto_preset": preset.strip() if preset else None,
+        "pareto_judges": raw_pareto_judges,
+        "pareto_judge_preset": judge_preset.strip() if judge_preset else None,
     }
 
 

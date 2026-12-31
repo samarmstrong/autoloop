@@ -100,6 +100,34 @@ def prepare(args, names, cfg=None):
     return models, candidates, pareto_meta
 
 
+def resolve_judges(args, cfg, names, saved=None):
+    pareto_judges = getattr(args, "pareto_judges", None) or []
+    judge_preset = getattr(args, "pareto_judge_preset", None)
+    if getattr(args, "no_judge", False):
+        if args.judge or pareto_judges:
+            raise ValueError("--no-judge cannot be combined with --judge or --pareto-judges")
+        return []
+    judges = []
+    if pareto_judges or args.judge:
+        if pareto_judges:
+            preset = judge_preset if judge_preset is not None else cfg.get("pareto_judge_preset")
+            picks, _ = pareto.select_families(pareto_judges, preset=preset)
+            judges.extend(resolve(pick["spec"], names) for pick in picks)
+        judges.extend(resolve(spec, names) for spec in args.judge)
+        return judges
+    if saved:
+        return [resolve(spec, names) for spec in saved]
+    if cfg.get("pareto_judges") or cfg.get("judges"):
+        if cfg.get("pareto_judges"):
+            preset = judge_preset if judge_preset is not None else cfg.get("pareto_judge_preset")
+            picks, _ = pareto.select_families(cfg["pareto_judges"], preset=preset)
+            judges.extend(resolve(pick["spec"], names) for pick in picks)
+        judges.extend(cfg.get("judges") or [])
+        return judges
+    default = auto_judge(names)
+    return [default] if default else []
+
+
 def run(args):
     repo = storage.root(args.repo)
     base = storage.git(repo, "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}")
@@ -118,16 +146,9 @@ def run(args):
     cfg = load_config(storage.HOME)
     names = cfg["aliases"]
     models, candidates, pareto_meta = prepare(args, names, cfg)
-    judges = [resolve(s, names) for s in args.judge]
+    judges = resolve_judges(args, cfg, names)
     if not args.no_judge and not judges:
-        if cfg["judges"]:
-            judges.extend(cfg["judges"])
-        else:
-            default = auto_judge(names)
-            if default:
-                judges.append(default)
-            else:
-                print("warning: no judge available", file=sys.stderr)
+        print("warning: no judge available", file=sys.stderr)
     if getattr(args, "dry_run", False):
         plan = dict(
             dry_run=True,
@@ -263,16 +284,9 @@ def rejudge(args):
             )
         cfg = load_config(storage.HOME)
         names = cfg["aliases"]
-        specs = args.judge or data.get("judge_models") or []
-        judges = [resolve(s, names) for s in specs]
+        judges = resolve_judges(args, cfg, names, saved=data.get("judge_models"))
         if not judges:
-            if cfg["judges"]:
-                judges.extend(cfg["judges"])
-            else:
-                default = auto_judge(names)
-                if not default:
-                    raise ValueError("no judge available; pass --judge")
-                judges.append(default)
+            raise ValueError("no judge available; pass --judge or --pareto-judges")
         criteria = (
             args.judge_criteria if args.judge_criteria is not None else data.get("judge_criteria")
         )

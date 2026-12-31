@@ -61,22 +61,19 @@ autoloop run --skill improve.md --models opus sonnet --harness pi \
   --max-parallel 2 --timeout 900 --check "make test" --no-judge
 ```
 
-The defaults are four parallel candidates and no per-process timeout (pass `--timeout N` to cap each agent, check or judge). Bare Claude and Codex model names gain a provider prefix in controlled mode. Provider-qualified names pass through. Model availability, provider names, pricing and supported effort levels vary. Override aliases or configure default Pareto families, preset, and multi-family judges in `~/.autoloop/config.json`:
+The defaults are four parallel candidates and no per-process timeout (pass `--timeout N` to cap each agent, check or judge). Bare Claude and Codex model names gain a provider prefix in controlled mode. Provider-qualified names pass through. Model availability, provider names, pricing and supported effort levels vary. Override aliases or configure default Pareto candidate/judge families in `~/.autoloop/config.json` (no hardcoded model versions needed):
 
 ```json
 {
   "aliases": {"opus": "claude:opus:high", "fast": "pi:anthropic/claude-sonnet-5:medium"},
   "pareto_families": ["claude", "openai", "gemini"],
   "pareto_preset": "hard",
-  "judges": [
-    "claude:claude-sonnet-5-6:high",
-    "codex:gpt-6.2-sol:high",
-    "pi:google-vertex/gemini-4-neon:high"
-  ]
+  "pareto_judges": ["claude", "openai", "gemini"],
+  "pareto_judge_preset": "balanced"
 }
 ```
 
-Configured `pareto_families` apply when neither `--models` nor `--pareto-families` is passed; configured `pareto_preset` applies when neither `--pareto-preset` nor `--pareto-weights` is passed; configured `judges` apply when neither `--judge` nor `--no-judge` is passed (replacing the single-CLI auto-judge).
+Configured `pareto_families` apply when neither `--models` nor `--pareto-families` is passed; configured `pareto_preset` applies when neither `--pareto-preset` nor `--pareto-weights` is passed; configured `pareto_judges` (or static `"judges"`) apply when neither `--judge`, `--pareto-judges`, nor `--no-judge` is passed (replacing the single-CLI auto-judge).
 
 If [`pareto-router`](https://github.com/samarmstrong/pareto-router) is installed, select the top non-parked `(model, effort)` per model family dynamically instead of pinning static specs:
 
@@ -89,9 +86,9 @@ autoloop run --pareto-families claude,openai,gemini --pareto-preset hard \
 
 ## Blind review
 
-By default `judges` from `~/.autoloop/config.json` review the run, or if unset, the first available configured CLI in Codex, Claude, Pi, OpenCode order. Use `--no-judge` to skip, repeat `--judge` to choose multiple reviewers, or pass `--judge-criteria "..."` to supply human weighting guidance to judges without changing the candidate prompt. Each judge receives a shuffled ballot with anonymous labels, the objective, checks, stats and a fair per-file diff excerpt (source ahead of tests and docs/binary, up to 60 KB per candidate / 180 KB total). Known candidate and harness identifiers are redacted. Code style and patch content may still provide clues.
+By default `pareto_judges` (or static `judges`) from `~/.autoloop/config.json` review the run, or if unset, the first available configured CLI in Codex, Claude, Pi, OpenCode order. Use `--no-judge` to skip, `--pareto-judges claude,openai,gemini` (with optional `--pareto-judge-preset balanced`) to resolve a multi-family panel dynamically via `pareto-router`, repeat `--judge` for explicit reviewers, or pass `--judge-criteria "..."` to supply human weighting guidance to judges without changing the candidate prompt. Each judge receives a shuffled ballot with anonymous labels, the objective, checks, stats and a fair per-file diff excerpt (source ahead of tests and docs/binary, up to 60 KB per candidate / 180 KB total). Known candidate and harness identifiers are redacted. Code style and patch content may still provide clues.
 
-Use `autoloop rejudge RUN [--judge ...] [--judge-criteria "..."]` to re-evaluate saved patches from a finished run without re-running the candidates. Prior judge logs are preserved under `judges/`, `judges-2/`, etc.
+Use `autoloop rejudge RUN [--pareto-judges ...] [--judge ...] [--judge-criteria "..."]` to re-evaluate saved patches from a finished run without re-running the candidates. Prior judge logs are preserved under `judges/`, `judges-2/`, etc.
 
 1. **Priority** classifies the chosen work, secondary categories, intent and scope discipline.
 2. **Execution** scores intent achieved and code quality from 1–5, assesses risk, flags churn and proxy gaming, then ranks candidates. A judge can choose `none`.

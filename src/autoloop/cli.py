@@ -104,11 +104,19 @@ def parser():
         action="store_true",
         help="resolve candidates and judge without running agents or creating worktrees",
     )
-    group = p.add_mutually_exclusive_group()
-    group.add_argument(
-        "--judge", action="append", default=[], help="repeatable judge alias or spec"
+    p.add_argument("--judge", action="append", default=[], help="repeatable judge alias or spec")
+    p.add_argument(
+        "--pareto-judges",
+        action="extend",
+        nargs="+",
+        default=[],
+        help="select top pareto-router judge per family (e.g. claude,openai,gemini)",
     )
-    group.add_argument("--no-judge", action="store_true")
+    p.add_argument(
+        "--pareto-judge-preset",
+        help="pareto-router preset for --pareto-judges (default: balanced)",
+    )
+    p.add_argument("--no-judge", action="store_true")
     p.add_argument(
         "--judge-criteria",
         help="optional extra weighting/rubric guidance passed only to judges",
@@ -119,6 +127,17 @@ def parser():
     p.add_argument("run_id", nargs="?")
     p.add_argument("--latest", action="store_true", help="most recent run across all repos")
     p.add_argument("--judge", action="append", default=[], help="repeatable judge alias or spec")
+    p.add_argument(
+        "--pareto-judges",
+        action="extend",
+        nargs="+",
+        default=[],
+        help="select top pareto-router judge per family (e.g. claude,openai,gemini)",
+    )
+    p.add_argument(
+        "--pareto-judge-preset",
+        help="pareto-router preset for --pareto-judges (default: balanced)",
+    )
     p.add_argument(
         "--judge-criteria",
         help="optional extra weighting/rubric guidance passed only to judges",
@@ -229,8 +248,14 @@ def doctor():
     if cfg["pareto_families"]:
         preset = f" (preset={cfg['pareto_preset']})" if cfg["pareto_preset"] else ""
         print("Default families", ", ".join(cfg["pareto_families"]) + preset)
-    if cfg["judges"]:
-        print("Default judges", ", ".join(map(str, cfg["judges"])))
+    if cfg["pareto_judges"] or cfg["judges"]:
+        parts = []
+        if cfg["pareto_judges"]:
+            preset = f" (preset={cfg['pareto_judge_preset']})" if cfg["pareto_judge_preset"] else ""
+            parts.append("pareto: " + ", ".join(cfg["pareto_judges"]) + preset)
+        if cfg["judges"]:
+            parts.extend(map(str, cfg["judges"]))
+        print("Default judges", "; ".join(parts))
     else:
         print("Auto judge", auto_judge(names) or "unavailable")
     return int(not shutil.which("git") or not any(map(shutil.which, HARNESSES)))

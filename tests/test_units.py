@@ -286,33 +286,39 @@ def test_ballot_includes_redacted_criteria(tmp_path):
 
 
 def test_load_config_defaults_and_validation(tmp_path):
-    assert runners.load_config(tmp_path)["judges"] == []
-    assert runners.load_config(tmp_path)["pareto_families"] == []
-    assert runners.load_config(tmp_path)["pareto_preset"] is None
+    empty = runners.load_config(tmp_path)
+    assert empty["judges"] == []
+    assert empty["pareto_families"] == []
+    assert empty["pareto_preset"] is None
+    assert empty["pareto_judges"] == []
+    assert empty["pareto_judge_preset"] is None
     (tmp_path / "config.json").write_text(
         json.dumps(
             {
                 "aliases": {"fast": "claude:claude-sonnet-5-6:high"},
-                "judges": ["fast", "codex:gpt-6.2-sol:high", "pi:google-vertex/gemini-4-neon:high"],
+                "judges": ["fast"],
                 "pareto_families": ["claude", "openai", "gemini"],
                 "pareto_preset": "hard",
+                "pareto_judges": ["claude", "openai", "gemini"],
+                "pareto_judge_preset": "balanced",
             }
         )
     )
     cfg = runners.load_config(tmp_path)
-    assert [str(j) for j in cfg["judges"]] == [
-        "claude:claude-sonnet-5-6:high",
-        "codex:gpt-6.2-sol:high",
-        "pi:google-vertex/gemini-4-neon:high",
-    ]
+    assert [str(j) for j in cfg["judges"]] == ["claude:claude-sonnet-5-6:high"]
     assert cfg["pareto_families"] == ["claude", "openai", "gemini"]
     assert cfg["pareto_preset"] == "hard"
+    assert cfg["pareto_judges"] == ["claude", "openai", "gemini"]
+    assert cfg["pareto_judge_preset"] == "balanced"
     for bad in (
         {"judges": "sonnet"},
         {"judges": ["invalid-spec"]},
         {"pareto_families": "claude"},
         {"pareto_families": [""]},
         {"pareto_preset": ""},
+        {"pareto_judges": "claude"},
+        {"pareto_judges": [""]},
+        {"pareto_judge_preset": ""},
     ):
         (tmp_path / "config.json").write_text(json.dumps(bad))
         with pytest.raises(ValueError):

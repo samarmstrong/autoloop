@@ -383,20 +383,20 @@ def test_config_default_judges_and_pareto_families(project, tmp_path):
         + sys.executable
         + "\nimport json, sys\n"
         + "args = sys.argv[1:]\n"
-        + "preset = args[args.index('--preset') + 1] if '--preset' in args else None\n"
+        + "preset = args[args.index('--preset') + 1] if '--preset' in args else 'balanced'\n"
+        + "subs = (\n"
+        + '  [{"pool":"subs","provider":"claude-code","modelId":"claude-opus-5-6","effort":"high"},\n'
+        + '   {"pool":"subs","provider":"codex","modelId":"gpt-6.3-astra","effort":"max"}]\n'
+        + "  if preset == 'hard' else\n"
+        + '  [{"pool":"subs","provider":"claude-code","modelId":"claude-sonnet-5-6","effort":"high"},\n'
+        + '   {"pool":"subs","provider":"codex","modelId":"gpt-6.2-sol","effort":"high"}]\n'
+        + ")\n"
+        + "payg = [{'pool':'payg','provider':'google-vertex','modelId':'gemini-4-neon','effort':'xhigh' if preset == 'hard' else 'high'}]\n"
         + "print(json.dumps({\n"
         + '  "weights": {"performance": 80, "cost": 12, "time": 8},\n'
         + '  "benchlmGeneratedAt": "2026-12-23T00:00:00Z",\n'
         + '  "parkedCount": 0,\n'
-        + '  "pools": {\n'
-        + '    "subs": [\n'
-        + '      {"pool":"subs","provider":"claude-code","modelId":"claude-opus-5-6","effort":"high"},\n'
-        + '      {"pool":"subs","provider":"codex","modelId":"gpt-6.3-astra","effort":"max"}\n'
-        + "    ],\n"
-        + '    "payg": [\n'
-        + '      {"pool":"payg","provider":"google-vertex","modelId":"gemini-4-neon","effort":"xhigh"}\n'
-        + "    ]\n"
-        + "  }\n"
+        + '  "pools": {"subs": subs, "payg": payg}\n'
         + "}))\n"
     )
     stub.chmod(0o755)
@@ -407,28 +407,54 @@ def test_config_default_judges_and_pareto_families(project, tmp_path):
             {
                 "pareto_families": ["claude", "openai", "gemini"],
                 "pareto_preset": "hard",
-                "judges": ["claude:reviewer", "pi:reviewer"],
+                "pareto_judges": ["claude", "openai", "gemini"],
+                "pareto_judge_preset": "balanced",
             }
         )
     )
     doc = cli("doctor").stdout
     assert "Default families claude, openai, gemini (preset=hard)" in doc
-    assert "Default judges claude:reviewer, pi:reviewer" in doc
+    assert "Default judges pareto: claude, openai, gemini (preset=balanced)" in doc
     plan = read("run", "--prompt", "Improve", "--check", "true", "--dry-run")
     assert [c["id"] for c in plan["candidates"]] == ["claude", "openai", "gemini"]
     assert plan["pareto"]["preset"] == "hard"
-    assert plan["judge_models"] == ["claude:reviewer", "pi:reviewer"]
+    assert [c["spec"] for c in plan["candidates"]] == [
+        "claude:claude-opus-5-6:high",
+        "codex:gpt-6.3-astra:max",
+        "pi:google-vertex/gemini-4-neon:xhigh",
+    ]
+    assert plan["judge_models"] == [
+        "claude:claude-sonnet-5-6:high",
+        "codex:gpt-6.2-sol:high",
+        "pi:google-vertex/gemini-4-neon:high",
+    ]
     # Explicit --models does not pull in default pareto_families; --pareto-weights skips default preset.
     explicit = read("run", "--models", "astra", "--prompt", "Improve", "--dry-run")
     assert [c["id"] for c in explicit["candidates"]] == ["astra"]
     assert "pareto" not in explicit
-    assert explicit["judge_models"] == ["claude:reviewer", "pi:reviewer"]
+    assert len(explicit["judge_models"]) == 3
     weighted = read(
         "run", "--pareto-weights", "60,30,10", "--prompt", "Improve", "--no-judge", "--dry-run"
     )
     assert weighted["pareto"]["preset"] is None
     assert weighted["judge_models"] == []
-    # A run executed with --no-judge falls back to config judges on rejudge.
+    # --no-judge conflicts with --pareto-judges.
+    assert (
+        "--no-judge"
+        in cli(
+            "run",
+            "--models",
+            "astra",
+            "--prompt",
+            "Improve",
+            "--pareto-judges",
+            "claude",
+            "--no-judge",
+            code=1,
+        ).stderr
+    )
+    # A run executed with --no-judge falls back to config pareto_judges on rejudge,
+    # and --pareto-judges on rejudge overrides the panel dynamically.
     no_judge = read(
         "run",
         "--models",
@@ -440,5 +466,21 @@ def test_config_default_judges_and_pareto_families(project, tmp_path):
         "--no-judge",
     )
     rejudged = read("rejudge", no_judge["run_id"])
-    assert rejudged["judge_models"] == ["claude:reviewer", "pi:reviewer"]
+    assert rejudged["judge_models"] == [
+        "claude:claude-sonnet-5-6:high",
+        "codex:gpt-6.2-sol:high",
+        "pi:google-vertex/gemini-4-neon:high",
+    ]
     assert rejudged["judge_pick"] == "astra"
+    override = read(
+        "rejudge",
+        no_judge["run_id"],
+        "--pareto-judges",
+        "claude,gemini",
+        "--pareto-judge-preset",
+        "hard",
+    )
+    assert override["judge_models"] == [
+        "claude:claude-opus-5-6:high",
+        "pi:google-vertex/gemini-4-neon:xhigh",
+    ]
