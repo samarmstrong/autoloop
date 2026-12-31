@@ -16,17 +16,26 @@ import json,sys,time,os,subprocess
 from pathlib import Path
 model=sys.argv[sys.argv.index("--model")+1]
 prompt=sys.stdin.read()
-if prompt.startswith("Review only"):
+if prompt.startswith("Inspect the review workspace"):
     if model=="broken":
         print("invalid JSON")
         sys.exit()
-    assert not any(x in prompt.lower() for x in ("astra","opus","codex","claude","opencode","secret-model"))
-    evidence=json.loads(prompt.split("\n")[-1])
-    assert "Improve" in evidence["objective"]
+    leaks=("astra","opus","codex","claude","opencode","secret-model")
+    assert not any(x in prompt.lower() for x in leaks)
+    obj=Path("objective.md").read_text()
+    assert "Improve" in obj and not any(x in obj.lower() for x in leaks)
+    assert Path("base/tracked").read_text()=="base\n"
+    manifest=json.loads(Path("manifest.json").read_text())
     answers={}
-    for key,c in evidence["candidates"].items():
-        first="alpha" in c["diff"]
-        assert c["checks"][0]["exit_code"] == (0 if first else 1)
+    for key,c in manifest["candidates"].items():
+        diff=Path(c["patch"]).read_text()
+        assert not any(x in diff.lower() for x in leaks)
+        tree_tracked=Path(c["tree"],"tracked").read_text()
+        first="alpha" in diff and "alpha" in tree_tracked
+        if c["checks"]:
+            assert c["checks"][0]["exit_code"] == (0 if first else 1)
+            chk=Path(c["checks"][0]["log"]).read_text()
+            assert not any(x in chk.lower() for x in leaks)
         a=dict(primary_category="tests" if first else "docs",secondary_categories=[],
                scope_discipline="focused",stated_intent="Add coverage.")
         b=dict(intent_achieved=4,code_quality=5,regression_risk="low",
@@ -368,7 +377,9 @@ def test_rejudge_and_judge_criteria(project, tmp_path):
     )
     assert rejudged["judge_pick"] == "astra"
     assert rejudged["judge_criteria"] == "Weight visual craft alongside reliability."
-    assert (folder / "judges" / "1").is_dir()
+    assert (folder / "judges" / "1" / "manifest.json").is_file()
+    assert not (folder / "judges" / "1" / "workspace").exists()
+    assert not (folder / "judges" / "_base").exists()
     rejudged2 = read("rejudge", "--latest", "--judge", "pi:reviewer")
     assert rejudged2["judge_pick"] == "astra"
     assert (folder / "judges-2" / "1").is_dir()

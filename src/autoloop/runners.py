@@ -91,12 +91,31 @@ class Model:
             return cmd + ["-"]
         if h == "claude":
             cmd = [h, "-p", "--model", m, "--no-session-persistence", "--output-format", "json"]
-            cmd += ["--tools", ""] if judge else ["--dangerously-skip-permissions"]
+            if judge:
+                cmd += [
+                    "--restricted",
+                    "--tools",
+                    "Read,Grep,Glob",
+                    "--allowedTools",
+                    "Read,Grep,Glob",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--strict-mcp-config",
+                ]
+            else:
+                cmd += ["--dangerously-skip-permissions"]
             return cmd + (["--effort", e] if e else [])
         if h == "pi":
             cmd = [h, "-p", "--no-session", "--mode", "json", "--model", m]
             if judge:
-                cmd += ["--no-tools", "--no-extensions", "--no-context-files"]
+                cmd += [
+                    "--tools",
+                    "read,grep,find,ls",
+                    "--no-extensions",
+                    "--no-mcp",
+                    "--no-skills",
+                    "--no-context-files",
+                ]
             return cmd + (["--thinking", e] if e else [])
         return [h, "run", "--format", "json", "--model", m] + (["--variant", e] if e else [])
 
@@ -179,6 +198,7 @@ def parse_output(path):
     """Read terminal events only, avoiding duplicate usage from streaming deltas."""
     metrics = {}
     messages = []
+    step_done = False
 
     def add(key, value):
         if isinstance(value, (int, float)):
@@ -219,8 +239,12 @@ def parse_output(path):
                 if usage:
                     add("cost_usd", (usage.get("cost") or {}).get("total"))
             elif kind == "text":
+                if step_done:
+                    messages = []
+                    step_done = False
                 messages.append(part.get("text", ""))
             elif kind == "step_finish":
+                step_done = True
                 usage = part.get("tokens")
                 add("cost_usd", part.get("cost"))
             if usage:

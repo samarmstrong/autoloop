@@ -19,8 +19,15 @@ from autoloop.report import aggregate
 def test_commands(spec, flag, mode):
     model = runners.resolve(spec, {})
     cmd = model.command()
+    jcmd = model.command(True)
     assert cmd[1] == mode and flag in cmd and "--model" in cmd
-    assert model.command(True)[1] == mode
+    assert jcmd[1] == mode
+    if model.harness == "claude":
+        assert "--restricted" in jcmd and "Read,Grep,Glob" in jcmd
+    elif model.harness == "pi":
+        assert "--tools" in jcmd and "read,grep,find,ls" in jcmd and "--no-tools" not in jcmd
+    elif model.harness == "codex":
+        assert "read-only" in jcmd and "--skip-git-repo-check" in jcmd
     assert str(model) == spec
 
 
@@ -59,29 +66,73 @@ def test_metrics(tmp_path, event, metrics):
     assert runners.parse_output(path)[1] == metrics
 
 
-def test_shuffle_and_source_budget(tmp_path, monkeypatch):
+def test_opencode_multistep_output(tmp_path):
+    path = tmp_path / "out"
+    path.write_text(
+        "\n".join(
+            [
+                json.dumps(dict(type="text", part=dict(text="Inspecting files..."))),
+                json.dumps(dict(type="step_finish", part=dict(tokens=dict(input=5, output=2)))),
+                json.dumps(dict(type="text", part=dict(text='{"winner":"Candidate A"}'))),
+                json.dumps(dict(type="step_finish", part=dict(tokens=dict(input=7, output=3)))),
+            ]
+        )
+    )
+    text, metrics = runners.parse_output(path)
+    assert text == '{"winner":"Candidate A"}'
+    assert metrics == {"input_tokens": 12, "output_tokens": 5}
+
+
+def test_stage_workspace_redacts_and_materializes_trees(tmp_path, monkeypatch):
     monkeypatch.setattr(judge.random, "shuffle", lambda order: order.reverse())
+    base_src = tmp_path / "base_src"
+    base_src.mkdir()
+    (base_src / "x.py").write_text("value = 0\n")
+    run_dir = tmp_path / "run"
     candidates = []
-    for name in ("first", "second"):
+    for name, body in (
+        ("first", "value = 1  # written by private-first with codex\n"),
+        ("second", "value = 2\n"),
+    ):
         candidates.append(
             dict(
                 id=name,
                 model="private-" + name,
                 spec="pi:private-" + name,
-                diff_stat=name + " pi",
-                checks=[],
+                diff_stat=f" x.py | 2 +-\n # {name} pi",
+                checks=[dict(command="pytest", exit_code=0, wall_seconds=1.2, tail="ok")],
                 exit_code=0,
             )
         )
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "patch.diff").write_text(
-            "diff --git a/d.md b/d.md\n" + "+docs\n" * 10000 + "diff --git a/x.py b/x.py\n+code\n"
+        cdir = run_dir / name
+        cdir.mkdir(parents=True)
+        (cdir / "patch.diff").write_text(
+            f"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-value = 0\n+{body}"
         )
-    prompt, mapping = judge.ballot(tmp_path, "Improve private-first with codex", candidates)
+        (cdir / "check-1.stdout").write_text(f"passed on {name} codex\n")
+        (cdir / "check-1.stderr").write_text("")
+    ws = tmp_path / "ws"
+    prompt, mapping, manifest = judge.stage_workspace(
+        run_dir,
+        ws,
+        "Improve private-first with codex",
+        candidates,
+        criteria="Prefer private-second visual polish",
+        base_src=base_src,
+    )
     assert mapping == {"Candidate A": "second", "Candidate B": "first"}
     assert "private-" not in prompt and "codex" not in prompt
-    assert prompt.index("+code") < prompt.index("+docs")
-    assert "[diff truncated]" in prompt
+    assert (ws / "objective.md").read_text() == "Improve [redacted] with [redacted]"
+    assert (ws / "criteria.md").read_text() == "Prefer [redacted] visual polish"
+    assert (ws / "base" / "x.py").read_text() == "value = 0\n"
+    assert (ws / "candidate-a" / "tree" / "x.py").read_text() == "value = 2\n"
+    b_tree = (ws / "candidate-b" / "tree" / "x.py").read_text()
+    assert "value = 1" in b_tree and "private-first" not in b_tree and "codex" not in b_tree
+    b_patch = (ws / "candidate-b" / "patch.diff").read_text()
+    assert "private-first" not in b_patch and "codex" not in b_patch
+    b_check = (ws / "candidate-b" / "checks" / "1.txt").read_text()
+    assert "passed on [redacted] [redacted]" in b_check
+    assert manifest["candidates"]["Candidate B"]["tree"] == "candidate-b/tree"
 
 
 def rating():
@@ -113,6 +164,13 @@ def test_validate_then_unmap():
     )
     assert judge.parse(json.dumps(result), mapping)["winner"] == "b"
     assert judge.parse("```json\n" + json.dumps(result) + "\n```", mapping)["winner"] == "b"
+    assert (
+        judge.parse(
+            "After inspecting both trees:\n\n```json\n" + json.dumps(result) + "\n```", mapping
+        )["winner"]
+        == "b"
+    )
+    assert judge.parse("Review complete.\n" + json.dumps(result), mapping)["winner"] == "b"
     for change in ({"ranking": ["Candidate A"]}, {"winner": "Candidate B"}, {"winner": "a"}):
         with pytest.raises(ValueError):
             judge.parse(json.dumps(result | change), mapping)
@@ -246,43 +304,6 @@ def test_pareto_family_selection(monkeypatch):
     assert meta["parked_count"] == 1
     with pytest.raises(ValueError, match="no pareto-router candidate"):
         pareto.select_families(["nonexistent"])
-
-
-def test_excerpt_fair_allocation_across_source_files(tmp_path):
-    patch = tmp_path / "patch.diff"
-    patch.write_text(
-        "diff --git a/src/a_big.ts b/src/a_big.ts\n"
-        + "+export const big = 1;\n"
-        + "+// filler line\n" * 400
-        + "diff --git a/src/b_small.ts b/src/b_small.ts\n"
-        + "+export const small = 2;\n"
-        + "diff --git a/src/c_page.ts b/src/c_page.ts\n"
-        + "+export function renderStatusPage() { return '<html/>'; }\n"
-        + "+// css filler\n" * 400
-        + "diff --git a/test/page.test.ts b/test/page.test.ts\n"
-        + "+expect(1).toBe(1);\n"
-    )
-    out = judge.excerpt(patch, 2500)
-    assert "a_big.ts" in out
-    assert "export const small = 2;" in out
-    assert "renderStatusPage" in out
-    assert "[file truncated]" in out
-    assert "[diff truncated]" in out
-
-
-def test_ballot_includes_redacted_criteria(tmp_path):
-    (tmp_path / "first").mkdir()
-    (tmp_path / "first" / "patch.diff").write_text("diff --git a/x.py b/x.py\n+1\n")
-    candidates = [
-        dict(
-            id="first", model="secret-x", spec="pi:secret-x", diff_stat="1", checks=[], exit_code=0
-        )
-    ]
-    prompt, _ = judge.ballot(
-        tmp_path, "Build status page", candidates, criteria="Prefer secret-x visual polish"
-    )
-    payload = json.loads(prompt.split("\n")[-1])
-    assert payload["judge_criteria"] == "Prefer [redacted] visual polish"
 
 
 def test_load_config_defaults_and_validation(tmp_path):

@@ -249,6 +249,7 @@ def run(args):
                 args.timeout,
                 stop,
                 criteria=getattr(args, "judge_criteria", None),
+                max_parallel=args.max_parallel,
             )
             data["status"] = "complete"
         finally:
