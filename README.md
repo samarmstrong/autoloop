@@ -108,7 +108,7 @@ Worktrees, patches, run metadata and full process logs always live under `~/.aut
 
 ## Pi and agent skills
 
-Clone the repo and symlink or copy [the skill](skills/autoloop/SKILL.md) into your agent's skills directory (`~/.agents/skills/autoloop` or `~/.claude/skills/autoloop`). It encodes the unbiased-objective template and bias audit, `.loop/{progress,next_steps}.md` boilerplate, Pareto family routing, and multi-family judging workflow. For Pi, load the optional [extension](adapters/pi/index.ts) with `pi -e ./adapters/pi/index.ts` or copy it to `~/.pi/agent/extensions/autoloop/index.ts`. Use `/autoloop doctor` or `/autoloop run --skill ~/.autoloop/objectives/task.md --check "make test"`. The wrapper calls the installed CLI.
+Clone the repo and symlink or copy [the skill](skills/autoloop/SKILL.md) into your agent's skills directory (`~/.agents/skills/autoloop` or `~/.claude/skills/autoloop`). It encodes the outcome-focused objective template, `.loop/{progress,next_steps}.md` boilerplate, Pareto family routing, and multi-family judging workflow. For Pi, load the optional [extension](adapters/pi/index.ts) with `pi -e ./adapters/pi/index.ts` or copy it to `~/.pi/agent/extensions/autoloop/index.ts`. Use `/autoloop doctor` or `/autoloop run --skill ~/.autoloop/objectives/task.md --check "make test"`. The wrapper calls the installed CLI.
 
 ## Development
 

@@ -15,11 +15,11 @@ Use the installed `autoloop` CLI from Pi, Claude Code, Codex or T3 Code.
    - Keep both under ~60 lines; collapse completed items to one-line summaries; do not create a `log.md`. Remove `.loop/` before opening an upstream PR if teammates shouldn't inherit loop scratchpads.
 4. If tests require gitignored local dependencies (`node_modules`, `.venv`, etc.), pass `--setup` to clone them into each worktree (e.g. macOS APFS CoW: `--setup 'cp -cR "$AUTOLOOP_REPO/node_modules" node_modules'`; Linux reflink: `--setup 'cp -a --reflink=auto "$AUTOLOOP_REPO/node_modules" node_modules'`).
 
-## 2. Draft an unbiased objective (highest-leverage discipline)
+## 2. Draft the objective
 
 Store personal/reusable objectives outside the repo and outside global agent skill folders at `~/.autoloop/objectives/<repo>-<slug>.md`.
 
-### Starter template
+Write the objective in terms of desired outcomes ("what") and genuine invariants only—avoid prescribing architecture, hosting, UI format, or diff size ("how") unless the user asks for it, since the same text is passed verbatim to both candidates and blind judges. If the user wants custom evaluation weighting without steering candidates, pass `--judge-criteria "..."` instead.
 
 ```markdown
 # <Project> — <Outcome Title>
@@ -32,24 +32,13 @@ Store personal/reusable objectives outside the repo and outside global agent ski
 
 ## Goal
 
-<Problem context in 2–4 sentences.>
-
-<Desired outcomes — pure "what", not "how".>
+<Problem context and desired outcomes.>
 
 ## Constraints
 
-- <Hard invariants only: config/secret boundaries, compatibility, no hardcoded org URLs.>
+- <Real invariants only (config/secret boundaries, compatibility, etc.).>
 - Keep `<check command>` green with focused tests for new behavior.
 ```
-
-### Bias audit before running
-
-The objective is passed verbatim to **both** candidates and blind judges—any accidental "how" wording biases both what models build and how judges rank them. Before running:
-
-- **Pure "what", not "how":** Describe outcomes and user/operator needs, not architecture, hosting, storage layer, UI form factor, or diff size—unless the user explicitly asked for a specific design.
-- **Strip hidden steering:** Remove phrases like *"thin control plane"*, *"minimal moving parts"*, *"zero unnecessary infrastructure"*, *"small single slice"*, or *"avoid sprawling diffs"* unless the user explicitly requested them.
-- **Real invariants only:** Keep `## Constraints` to genuine non-negotiables (verification command, security/privacy boundaries, config generality, API contracts).
-- **Keep taste separate from the task:** If the user wants custom evaluation weighting without steering candidates, pass `--judge-criteria "..."` instead of biasing the objective. Otherwise omit it to capture unsteered behavioral preference.
 
 ## 3. Dry-run and execute a pass
 
