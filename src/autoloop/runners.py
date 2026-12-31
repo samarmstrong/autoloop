@@ -23,17 +23,41 @@ DEFAULTS = {
 }
 
 
-def aliases(home: Path):
+def load_config(home: Path):
     path = home / "config.json"
     config = json.loads(path.read_text()) if path.exists() else {}
-    if not isinstance(config, dict) or not isinstance(config.get("aliases", {}), dict):
-        raise ValueError("config.json must contain an aliases object")
-    result = DEFAULTS | config.get("aliases", {})
-    for key, value in result.items():
+    if not isinstance(config, dict):
+        raise ValueError("config.json must contain a JSON object")
+    raw_aliases = config.get("aliases", {})
+    if not isinstance(raw_aliases, dict):
+        raise ValueError("config.json aliases must be an object")
+    names = DEFAULTS | raw_aliases
+    for key, value in names.items():
         if not re.fullmatch(r"[a-zA-Z0-9][\w-]*", key) or key == "none":
             raise ValueError(f"invalid alias: {key}")
         resolve(value, {})
-    return result
+    raw_judges = config.get("judges", [])
+    if not isinstance(raw_judges, list) or not all(isinstance(x, str) for x in raw_judges):
+        raise ValueError("config.json judges must be a list of model specs or aliases")
+    judges = [resolve(spec, names) for spec in raw_judges]
+    raw_families = config.get("pareto_families", [])
+    if not isinstance(raw_families, list) or not all(
+        isinstance(x, str) and x.strip() for x in raw_families
+    ):
+        raise ValueError("config.json pareto_families must be a list of family names")
+    preset = config.get("pareto_preset")
+    if preset is not None and (not isinstance(preset, str) or not preset.strip()):
+        raise ValueError("config.json pareto_preset must be a non-empty string")
+    return {
+        "aliases": names,
+        "judges": judges,
+        "pareto_families": raw_families,
+        "pareto_preset": preset.strip() if preset else None,
+    }
+
+
+def aliases(home: Path):
+    return load_config(home)["aliases"]
 
 
 @dataclass(frozen=True)

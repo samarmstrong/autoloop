@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from . import judge, pareto, storage
-from .runners import aliases, auto_judge, execute, parse_output, resolve
+from .runners import auto_judge, execute, load_config, parse_output, resolve
 
 
 def tail(prefix):
@@ -49,13 +49,20 @@ def attempt(folder, c, model, objective, base, args, stop):
     c["fingerprint"] = storage.fingerprint(tree)
 
 
-def prepare(args, names):
+def prepare(args, names, cfg=None):
     entries = []
     pareto_meta = None
-    if getattr(args, "pareto_families", None):
+    cfg = cfg or {}
+    families = getattr(args, "pareto_families", None) or []
+    if not families and not (args.models or []):
+        families = cfg.get("pareto_families") or []
+    if families:
+        preset = args.pareto_preset
+        if preset is None and not args.pareto_weights:
+            preset = cfg.get("pareto_preset")
         picks, pareto_meta = pareto.select_families(
-            args.pareto_families,
-            preset=args.pareto_preset,
+            families,
+            preset=preset,
             weights=args.pareto_weights,
             pool=args.pareto_pool,
             min_perf=args.pareto_min_perf,
@@ -108,15 +115,19 @@ def run(args):
     objective = "\n\n".join(filter(None, [raw.decode(), args.prompt]))
     if not objective.strip():
         raise ValueError("provide --skill or --prompt")
-    names = aliases(storage.HOME)
-    models, candidates, pareto_meta = prepare(args, names)
+    cfg = load_config(storage.HOME)
+    names = cfg["aliases"]
+    models, candidates, pareto_meta = prepare(args, names, cfg)
     judges = [resolve(s, names) for s in args.judge]
     if not args.no_judge and not judges:
-        default = auto_judge(names)
-        if default:
-            judges.append(default)
+        if cfg["judges"]:
+            judges.extend(cfg["judges"])
         else:
-            print("warning: no judge available", file=sys.stderr)
+            default = auto_judge(names)
+            if default:
+                judges.append(default)
+            else:
+                print("warning: no judge available", file=sys.stderr)
     if getattr(args, "dry_run", False):
         plan = dict(
             dry_run=True,
@@ -250,14 +261,18 @@ def rejudge(args):
             raise ValueError(
                 "original objective was not saved for this run; pass --skill or --prompt"
             )
-        names = aliases(storage.HOME)
+        cfg = load_config(storage.HOME)
+        names = cfg["aliases"]
         specs = args.judge or data.get("judge_models") or []
         judges = [resolve(s, names) for s in specs]
         if not judges:
-            default = auto_judge(names)
-            if not default:
-                raise ValueError("no judge available; pass --judge")
-            judges.append(default)
+            if cfg["judges"]:
+                judges.extend(cfg["judges"])
+            else:
+                default = auto_judge(names)
+                if not default:
+                    raise ValueError("no judge available; pass --judge")
+                judges.append(default)
         criteria = (
             args.judge_criteria if args.judge_criteria is not None else data.get("judge_criteria")
         )

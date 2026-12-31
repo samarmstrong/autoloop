@@ -283,3 +283,37 @@ def test_ballot_includes_redacted_criteria(tmp_path):
     )
     payload = json.loads(prompt.split("\n")[-1])
     assert payload["judge_criteria"] == "Prefer [redacted] visual polish"
+
+
+def test_load_config_defaults_and_validation(tmp_path):
+    assert runners.load_config(tmp_path)["judges"] == []
+    assert runners.load_config(tmp_path)["pareto_families"] == []
+    assert runners.load_config(tmp_path)["pareto_preset"] is None
+    (tmp_path / "config.json").write_text(
+        json.dumps(
+            {
+                "aliases": {"fast": "claude:claude-sonnet-5-6:high"},
+                "judges": ["fast", "codex:gpt-6.2-sol:high", "pi:google-vertex/gemini-4-neon:high"],
+                "pareto_families": ["claude", "openai", "gemini"],
+                "pareto_preset": "hard",
+            }
+        )
+    )
+    cfg = runners.load_config(tmp_path)
+    assert [str(j) for j in cfg["judges"]] == [
+        "claude:claude-sonnet-5-6:high",
+        "codex:gpt-6.2-sol:high",
+        "pi:google-vertex/gemini-4-neon:high",
+    ]
+    assert cfg["pareto_families"] == ["claude", "openai", "gemini"]
+    assert cfg["pareto_preset"] == "hard"
+    for bad in (
+        {"judges": "sonnet"},
+        {"judges": ["invalid-spec"]},
+        {"pareto_families": "claude"},
+        {"pareto_families": [""]},
+        {"pareto_preset": ""},
+    ):
+        (tmp_path / "config.json").write_text(json.dumps(bad))
+        with pytest.raises(ValueError):
+            runners.load_config(tmp_path)

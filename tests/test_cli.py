@@ -373,3 +373,72 @@ def test_rejudge_and_judge_criteria(project, tmp_path):
     assert rejudged2["judge_pick"] == "astra"
     assert (folder / "judges-2" / "1").is_dir()
     assert read("inspect", rid)["judge_models"] == ["pi:reviewer"]
+
+
+def test_config_default_judges_and_pareto_families(project, tmp_path):
+    stub = tmp_path / "pareto-router"
+    stub.write_text(
+        "#"
+        + "!"
+        + sys.executable
+        + "\nimport json, sys\n"
+        + "args = sys.argv[1:]\n"
+        + "preset = args[args.index('--preset') + 1] if '--preset' in args else None\n"
+        + "print(json.dumps({\n"
+        + '  "weights": {"performance": 80, "cost": 12, "time": 8},\n'
+        + '  "benchlmGeneratedAt": "2026-12-23T00:00:00Z",\n'
+        + '  "parkedCount": 0,\n'
+        + '  "pools": {\n'
+        + '    "subs": [\n'
+        + '      {"pool":"subs","provider":"claude-code","modelId":"claude-opus-5-6","effort":"high"},\n'
+        + '      {"pool":"subs","provider":"codex","modelId":"gpt-6.3-astra","effort":"max"}\n'
+        + "    ],\n"
+        + '    "payg": [\n'
+        + '      {"pool":"payg","provider":"google-vertex","modelId":"gemini-4-neon","effort":"xhigh"}\n'
+        + "    ]\n"
+        + "  }\n"
+        + "}))\n"
+    )
+    stub.chmod(0o755)
+    home = tmp_path / ".autoloop"
+    home.mkdir()
+    (home / "config.json").write_text(
+        json.dumps(
+            {
+                "pareto_families": ["claude", "openai", "gemini"],
+                "pareto_preset": "hard",
+                "judges": ["claude:reviewer", "pi:reviewer"],
+            }
+        )
+    )
+    doc = cli("doctor").stdout
+    assert "Default families claude, openai, gemini (preset=hard)" in doc
+    assert "Default judges claude:reviewer, pi:reviewer" in doc
+    plan = read("run", "--prompt", "Improve", "--check", "true", "--dry-run")
+    assert [c["id"] for c in plan["candidates"]] == ["claude", "openai", "gemini"]
+    assert plan["pareto"]["preset"] == "hard"
+    assert plan["judge_models"] == ["claude:reviewer", "pi:reviewer"]
+    # Explicit --models does not pull in default pareto_families; --pareto-weights skips default preset.
+    explicit = read("run", "--models", "astra", "--prompt", "Improve", "--dry-run")
+    assert [c["id"] for c in explicit["candidates"]] == ["astra"]
+    assert "pareto" not in explicit
+    assert explicit["judge_models"] == ["claude:reviewer", "pi:reviewer"]
+    weighted = read(
+        "run", "--pareto-weights", "60,30,10", "--prompt", "Improve", "--no-judge", "--dry-run"
+    )
+    assert weighted["pareto"]["preset"] is None
+    assert weighted["judge_models"] == []
+    # A run executed with --no-judge falls back to config judges on rejudge.
+    no_judge = read(
+        "run",
+        "--models",
+        "astra,opus",
+        "--prompt",
+        "Improve",
+        "--check",
+        "grep alpha tracked",
+        "--no-judge",
+    )
+    rejudged = read("rejudge", no_judge["run_id"])
+    assert rejudged["judge_models"] == ["claude:reviewer", "pi:reviewer"]
+    assert rejudged["judge_pick"] == "astra"

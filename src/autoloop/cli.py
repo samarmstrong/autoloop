@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import pareto, report, storage
 from .run import rejudge, run
-from .runners import HARNESSES, aliases, auto_judge
+from .runners import HARNESSES, auto_judge, load_config
 
 
 def positive(value):
@@ -222,10 +222,17 @@ def doctor():
     for binary in ("git", *HARNESSES):
         print(f"{binary:10} {shutil.which(binary) or 'missing'}")
     print(f"{'pareto':10} {pareto.status()}")
-    names = aliases(storage.HOME)
+    cfg = load_config(storage.HOME)
+    names = cfg["aliases"]
     for key, spec in names.items():
         print(f"{key:10} {spec}")
-    print("Auto judge", auto_judge(names) or "unavailable")
+    if cfg["pareto_families"]:
+        preset = f" (preset={cfg['pareto_preset']})" if cfg["pareto_preset"] else ""
+        print("Default families", ", ".join(cfg["pareto_families"]) + preset)
+    if cfg["judges"]:
+        print("Default judges", ", ".join(map(str, cfg["judges"])))
+    else:
+        print("Auto judge", auto_judge(names) or "unavailable")
     return int(not shutil.which("git") or not any(map(shutil.which, HARNESSES)))
 
 
