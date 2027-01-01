@@ -82,10 +82,12 @@ class Model:
     def command(self, judge=False):
         h, m, e = self.harness, self.model, self.effort
         if h == "codex":
-            mode = "read-only" if judge else "workspace-write"
-            cmd = [h, "exec", "--json", "--ephemeral", "--sandbox", mode, "--model", m]
+            cmd = [h, "exec", "--json", "--ephemeral"]
             if judge:
-                cmd += ["--skip-git-repo-check"]
+                cmd += ["--sandbox", "read-only", "--skip-git-repo-check"]
+            else:
+                cmd += ["--dangerously-bypass-approvals-and-sandbox", "-c", 'web_search="live"']
+            cmd += ["--model", m]
             if e:
                 cmd += ["-c", f'model_reasoning_effort="{e}"']
             return cmd + ["-"]

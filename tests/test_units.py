@@ -27,6 +27,7 @@ def test_commands(spec, flag, mode):
     elif model.harness == "pi":
         assert "--tools" in jcmd and "read,grep,find,ls" in jcmd and "--no-tools" not in jcmd
     elif model.harness == "codex":
+        assert "--dangerously-bypass-approvals-and-sandbox" in cmd and 'web_search="live"' in cmd
         assert "read-only" in jcmd and "--skip-git-repo-check" in jcmd
     assert str(model) == spec
 
